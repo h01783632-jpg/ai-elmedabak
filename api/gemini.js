@@ -10,11 +10,11 @@ const MAX_MESSAGES_PER_CLEANUP = 500;
 const UPSTREAM_TIMEOUT_MS = 25000;
 
 const DEFAULT_MODELS = [
-  'gemini-2.5-flash',
-  'gemini-2.5-flash-lite',
-  'gemini-flash-latest',
+  'gemini-3.5-flash-lite',
+  'gemini-3.8-flash',
   'gemini-flash-lite-latest',
-  'gemini-2.0-flash'
+  'gemini-flash-latest',
+  'gemini-2.5-flash-lite'
 ];
 
 // تخزين عداد الطلبات في الذاكرة (لكل نسخة Serverless).
@@ -84,7 +84,6 @@ function setCorsHeaders(req, res) {
       if (originHost === host) allowed = true;
       else if (origin === 'https://new-ai-top.vercel.app') allowed = true;
       else if (allowList.includes(origin)) allowed = true;
-      else if (/^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(origin) && originHost.includes('ai')) allowed = true;
     } catch (_) {}
 
     if (allowed) {
@@ -110,9 +109,10 @@ async function readJsonBody(req) {
   if (typeof req.body === 'string') return JSON.parse(req.body);
   const chunks = [];
   let total = 0;
+  const maxBytes = 2 * 1024 * 1024; // يسمح بنص المحادثة + صورة مضغوطة واحدة
   for await (const chunk of req) {
     total += chunk.length;
-    if (total > MAX_BODY_CHARS * 4) {
+    if (total > maxBytes) {
       const err = new Error('حجم الطلب كبير جداً.');
       err.status = 413;
       throw err;
@@ -122,6 +122,9 @@ async function readJsonBody(req) {
   const raw = Buffer.concat(chunks).toString('utf8');
   return raw ? JSON.parse(raw) : {};
 }
+
+const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const MAX_IMAGE_BASE64_CHARS = 1200000;
 
 function sanitizePayload(body) {
   if (!body || typeof body !== 'object') {
@@ -135,6 +138,7 @@ function sanitizePayload(body) {
 
   const contents = [];
   let totalChars = 0;
+  let imageCount = 0;
   for (const item of rawContents.slice(-MAX_CONTENTS)) {
     if (!item || typeof item !== 'object') continue;
     const role = item.role === 'model' ? 'model' : 'user';
@@ -145,6 +149,24 @@ function sanitizePayload(body) {
         const text = p.text.slice(0, 6000);
         totalChars += text.length;
         parts.push({ text });
+      } else if (
+        role === 'user' &&
+        imageCount < 1 &&
+        p && p.inlineData &&
+        typeof p.inlineData.mimeType === 'string' &&
+        ALLOWED_IMAGE_MIMES.has(p.inlineData.mimeType.toLowerCase()) &&
+        typeof p.inlineData.data === 'string' &&
+        p.inlineData.data.length > 0 &&
+        p.inlineData.data.length <= MAX_IMAGE_BASE64_CHARS &&
+        /^[A-Za-z0-9+/=]+$/.test(p.inlineData.data)
+      ) {
+        parts.push({
+          inlineData: {
+            mimeType: p.inlineData.mimeType.toLowerCase(),
+            data: p.inlineData.data
+          }
+        });
+        imageCount++;
       }
     }
     if (parts.length) contents.push({ role, parts });
@@ -182,7 +204,13 @@ function sanitizePayload(body) {
 
   const payload = {
     contents,
-    generationConfig: { temperature, maxOutputTokens }
+    generationConfig: { temperature, maxOutputTokens },
+    safetySettings: [
+      { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_MEDIUM_AND_ABOVE' },
+      { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'BLOCK_MEDIUM_AND_ABOVE' },
+      { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_MEDIUM_AND_ABOVE' },
+      { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_MEDIUM_AND_ABOVE' }
+    ]
   };
   if (systemInstruction) payload.systemInstruction = systemInstruction;
   return payload;
@@ -204,9 +232,14 @@ function extractErrorMessage(rawText) {
 }
 
 async function handleStreaming(req, res, apiKey, payload, models) {
+  // clientAbort: المستخدم قفل الاتصال. ولكل موديل مهلة مستقلة عن غيره.
   const clientAbort = new AbortController();
+  let current = null;
   const onClose = () => {
-    if (!res.writableEnded) clientAbort.abort();
+    if (!res.writableEnded) {
+      clientAbort.abort();
+      current?.abort();
+    }
   };
   res.on('close', onClose);
 
@@ -218,7 +251,9 @@ async function handleStreaming(req, res, apiKey, payload, models) {
   try {
     for (const model of models) {
       if (clientAbort.signal.aborted) return;
-      const timer = setTimeout(() => clientAbort.abort(), UPSTREAM_TIMEOUT_MS);
+      const attempt = new AbortController();
+      current = attempt;
+      const timer = setTimeout(() => attempt.abort(), UPSTREAM_TIMEOUT_MS);
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`;
 
       try {
@@ -226,7 +261,7 @@ async function handleStreaming(req, res, apiKey, payload, models) {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
-          signal: clientAbort.signal
+          signal: attempt.signal
         });
         clearTimeout(timer);
 
@@ -255,8 +290,8 @@ async function handleStreaming(req, res, apiKey, payload, models) {
         });
       } catch (err) {
         clearTimeout(timer);
-        if (clientAbort.signal.aborted) {
-          if (req.aborted || res.destroyed) return;
+        if (clientAbort.signal.aborted) return;
+        if (attempt.signal.aborted) {
           lastErrorMsg = 'انتهت مهلة الاتصال بالنموذج، حاول مرة أخرى.';
           continue;
         }
