@@ -1340,6 +1340,71 @@ body.dark .msg-row.assistant .msg-bubble {
   border: 1px solid rgba(255, 255, 255, 0.12) !important;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
 }
+.school-card {
+  background: transparent !important;
+  border: none !important;
+  padding: 4px 0 !important;
+  gap: 10px !important;
+}
+.school-facts {
+  gap: 10px !important;
+}
+.school-fact {
+  border-top: none !important;
+  border-radius: 14px !important;
+  padding: 12px 14px !important;
+  gap: 5px !important;
+  backdrop-filter: blur(14px) saturate(160%) !important;
+  -webkit-backdrop-filter: blur(14px) saturate(160%) !important;
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.85) !important;
+  transition: transform 0.2s ease, box-shadow 0.2s ease !important;
+}
+.school-fact:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 28px rgba(37, 99, 235, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.95) !important;
+}
+.school-fact:nth-child(4n+1) {
+  background: linear-gradient(135deg, rgba(219, 234, 254, 0.72), rgba(255, 255, 255, 0.65)) !important;
+  border: 1px solid rgba(59, 130, 246, 0.28) !important;
+}
+.school-fact:nth-child(4n+2) {
+  background: linear-gradient(135deg, rgba(243, 232, 255, 0.72), rgba(255, 255, 255, 0.65)) !important;
+  border: 1px solid rgba(168, 85, 247, 0.28) !important;
+}
+.school-fact:nth-child(4n+3) {
+  background: linear-gradient(135deg, rgba(209, 250, 229, 0.72), rgba(255, 255, 255, 0.65)) !important;
+  border: 1px solid rgba(16, 185, 129, 0.28) !important;
+}
+.school-fact:nth-child(4n+4) {
+  background: linear-gradient(135deg, rgba(254, 243, 199, 0.72), rgba(255, 255, 255, 0.65)) !important;
+  border: 1px solid rgba(245, 158, 11, 0.28) !important;
+}
+body.dark .school-fact:nth-child(4n+1) {
+  background: linear-gradient(135deg, rgba(30, 58, 138, 0.45), rgba(15, 23, 42, 0.65)) !important;
+  border: 1px solid rgba(96, 165, 250, 0.28) !important;
+}
+body.dark .school-fact:nth-child(4n+2) {
+  background: linear-gradient(135deg, rgba(88, 28, 135, 0.45), rgba(15, 23, 42, 0.65)) !important;
+  border: 1px solid rgba(192, 132, 252, 0.28) !important;
+}
+body.dark .school-fact:nth-child(4n+3) {
+  background: linear-gradient(135deg, rgba(6, 78, 59, 0.45), rgba(15, 23, 42, 0.65)) !important;
+  border: 1px solid rgba(52, 211, 153, 0.28) !important;
+}
+body.dark .school-fact:nth-child(4n+4) {
+  background: linear-gradient(135deg, rgba(120, 53, 15, 0.45), rgba(15, 23, 42, 0.65)) !important;
+  border: 1px solid rgba(251, 191, 36, 0.28) !important;
+}
+.school-fact span {
+  font-size: 11.5px !important;
+  font-weight: 700 !important;
+  color: var(--accent) !important;
+}
+.school-fact b {
+  font-size: 12.5px !important;
+  font-weight: 500 !important;
+  line-height: 1.75 !important;
+}
 </style>
 </head>
 <body>
@@ -1351,7 +1416,7 @@ body.dark .msg-row.assistant .msg-bubble {
     <div class="sidebar-inner">
       <div class="sidebar-head">
         <div class="brand-link">
-          <div class="brand-emblem" data-ico="spark"></div>
+          <img src="icon-192.png" alt="شعار المدرسة" style="width:34px;height:34px;border-radius:10px;object-fit:cover;box-shadow:0 4px 12px rgba(0,0,0,0.18);">
           <span class="brand-title">مساعد المدبق</span>
         </div>
         <div class="sb-head-actions">
@@ -3134,31 +3199,34 @@ function updateListenButtons() {
 }
 function speak(text, done = null, msgId = '', force = false) {
   if (!synth || (!speakOn && !force)) { done && done(); return; }
-  const parts = (cleanForSpeech(text).match(/[^.!؟?\n،]{1,160}[.!؟?\n،]?/g) || []).map(p => p.trim()).filter(Boolean);
+  const parts = (cleanForSpeech(text).match(/[^.!؟?\n،]{1,180}[.!؟?\n،]?/g) || []).map(p => p.trim()).filter(Boolean);
   if (!parts.length) { done && done(); return; }
   stopSpeaking();
   playingMsgId = msgId || '';
   updateListenButtons();
   const token = speakToken, voice = pickVoice();
-  let idx = 0;
-  const speakNext = () => {
+  window._utterances = [];
+  setTimeout(() => {
     if (token !== speakToken) return;
-    if (idx >= parts.length) {
-      playingMsgId = '';
-      updateListenButtons();
-      done && done();
-      return;
-    }
-    const u = new SpeechSynthesisUtterance(parts[idx++]);
-    u.lang = voice ? voice.lang : 'ar-SA';
-    if (voice) u.voice = voice;
-    u.rate = speechRate;
-    u.pitch = 1.0;
-    u.onend = speakNext;
-    u.onerror = speakNext;
-    synth.speak(u);
-  };
-  setTimeout(speakNext, 60);
+    parts.forEach((part, i) => {
+      const u = new SpeechSynthesisUtterance(part);
+      u.lang = voice ? voice.lang : 'ar-SA';
+      if (voice) u.voice = voice;
+      u.rate = speechRate;
+      u.pitch = 1.0;
+      const finish = () => {
+        if (i === parts.length - 1 && token === speakToken) {
+          playingMsgId = '';
+          updateListenButtons();
+          done && done();
+        }
+      };
+      u.onend = finish;
+      u.onerror = finish;
+      window._utterances.push(u);
+      synth.speak(u);
+    });
+  }, 60);
 }
 function toggleSpeakMessage(m) {
   if (playingMsgId === m.id) { stopSpeaking(); return; }
